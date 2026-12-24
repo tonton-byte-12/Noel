@@ -11,119 +11,248 @@
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body {
       width: 100%; height: 100%; min-height: 100dvh; overflow: hidden;
-      background: #0d2b4c; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: #081829; display: flex; flex-direction: column; align-items: center; justify-content: center;
       padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
       font-family: "Quicksand", "Fredoka", "Segoe UI", sans-serif; touch-action: manipulation;
     }
     .stage { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
     .frame {
       position: relative; padding: 6px; border-radius: 20px;
-      background: linear-gradient(145deg, rgba(186, 230, 253, 0.72), rgba(254, 240, 138, 0.55), rgba(125, 211, 252, 0.58));
-      box-shadow: 0 14px 44px rgba(8, 28, 56, 0.55), 0 0 60px rgba(186, 230, 253, 0.25);
+      background: linear-gradient(145deg, rgba(125, 211, 252, 0.55), rgba(254, 240, 138, 0.42), rgba(56, 189, 248, 0.45));
+      box-shadow: 0 14px 44px rgba(4, 15, 30, 0.72), 0 0 60px rgba(56, 189, 248, 0.22);
       display: flex; align-items: center; justify-content: center;
     }
-    canvas { display: block; border-radius: 15px; background: #173a5e; cursor: pointer; touch-action: manipulation; }
-    .hint { color: #fef9c3; font-size: clamp(11px, 1.5vh, 13px); text-align: center; letter-spacing: 0.25px; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); user-select: none; }
+    canvas {
+      display: block; border-radius: 15px; background: #071320;
+      image-rendering: pixelated; cursor: pointer; touch-action: manipulation;
+    }
+    .hint { color: #fef9c3; font-size: clamp(11px, 1.5vh, 13px); text-align: center; letter-spacing: 0.25px; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); user-select: none; }
   </style>
 </head>
 <body>
   <div class="stage">
-    <div class="frame" id="frameBox"><canvas id="xmasCanvas"></canvas></div>
+    <div class="frame" id="frameBox"><canvas id="pixelCanvas"></canvas></div>
     <div class="hint" id="hint">Nhấn vào hộp quà để mở • Chạm hoặc Space để bật/tắt nhạc chuông</div>
   </div>
 
   <script>
-    const canvas = document.getElementById("xmasCanvas");
+    const canvas = document.getElementById("pixelCanvas");
     const ctx = canvas.getContext("2d");
     const hintEl = document.getElementById("hint");
-    const BASE_W = 540, BASE_H = 960;
-    let dpr = 1;
 
-    const bgImg = new Image();
-    let bgLoaded = false;
-    let bgError = false;
-    bgImg.onload = () => {
-      bgLoaded = true;
-      bgError = false;
-    };
-    bgImg.onerror = () => {
-      bgError = true;
-      hintEl.textContent = "Không tải được bg-xmas.png • Kiểm tra tên file cùng thư mục index.html";
-    };
-    bgImg.src = "./bg-xmas.png?v=noel2026";
+    // Lưới pixel/bụi siêu mịn (đủ dày để ra hình rõ nét, vẫn giữ cảm giác hạt/pixel)
+    const COLS = 135;
+    const ROWS = 240;
+    const CELL = 4;
+    canvas.width = COLS * CELL;
+    canvas.height = ROWS * CELL;
 
-    function fitCanvas() {
+    function fitViewport() {
       const vw = window.innerWidth;
       const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-      const maxW = Math.max(200, vw - 34), maxH = Math.max(320, vh - 68);
-      const ratio = BASE_W / BASE_H;
-      let cssW = maxW, cssH = cssW / ratio;
-      if (cssH > maxH) { cssH = maxH; cssW = cssH * ratio; }
-      dpr = Math.min(window.devicePixelRatio || 1, 3);
-      canvas.style.width = `${Math.floor(cssW)}px`;
-      canvas.style.height = `${Math.floor(cssH)}px`;
-      canvas.width = Math.round(BASE_W * dpr);
-      canvas.height = Math.round(BASE_H * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const maxW = Math.max(200, vw - 34);
+      const maxH = Math.max(320, vh - 68);
+      const ratio = COLS / ROWS;
+      let w = maxW, h = w / ratio;
+      if (h > maxH) { h = maxH; w = h * ratio; }
+      canvas.style.width = `${Math.floor(w)}px`;
+      canvas.style.height = `${Math.floor(h)}px`;
     }
-    fitCanvas();
-    window.addEventListener("resize", fitCanvas);
-    window.addEventListener("orientationchange", () => setTimeout(fitCanvas, 80));
-    if (window.visualViewport) window.visualViewport.addEventListener("resize", fitCanvas);
+    fitViewport();
+    window.addEventListener("resize", fitViewport);
+    window.addEventListener("orientationchange", () => setTimeout(fitViewport, 80));
+    if (window.visualViewport) window.visualViewport.addEventListener("resize", fitViewport);
 
-    let phase = "idle", phaseTime = 0, lidOpenProgress = 0, sceneReveal = 0;
-    let burstSparks = [], assembleDust = [];
+    // =========================================================================
+    // 1. TẠO BẢN ĐỒ HẠT PIXEL TỪ ẢNH GỐC (NẾU CÓ) HOẶC CẢNH ĐÊM TUYẾT DỰ PHÒNG
+    // =========================================================================
+    const scenePixels = []; // { c, r, rgb, lum, phase, freq, isStar }
 
-    const microGlitter = Array.from({ length: 2800 }, () => {
-      const palette = [[255,255,255],[254,249,195],[253,224,71],[186,230,253],[244,248,255]];
-      return {
-        x: Math.random() * BASE_W, y: Math.random() * BASE_H,
-        vx: -4 + Math.random() * 9, vy: 6 + Math.random() * 19,
-        size: 0.35 + Math.random() * 0.75,
-        rgb: palette[Math.floor(Math.random() * palette.length)],
-        freq: 3.5 + Math.random() * 9.5,
-        phase: Math.random() * Math.PI * 2,
-        driftPhase: Math.random() * Math.PI * 2,
-        band: Math.random()
+    function lerp(a, b, t) { return a + (b - a) * Math.max(0, Math.min(1, t)); }
+    function lerpRgb(c1, c2, t) {
+      return [
+        Math.round(lerp(c1[0], c2[0], t)),
+        Math.round(lerp(c1[1], c2[1], t)),
+        Math.round(lerp(c1[2], c2[2], t))
+      ];
+    }
+
+    function sampleFallbackPixel(c, r) {
+      const nx = c / COLS;
+      const ny = r / ROWS;
+
+      // Bầu trời xanh đêm
+      let rgb = ny < 0.55
+        ? lerpRgb([18, 52, 86], [36, 86, 128], ny / 0.55)
+        : lerpRgb([36, 86, 128], [116, 162, 194], (ny - 0.55) / 0.45);
+
+      // Thung lũng đèn sáng xa xa ở giữa
+      const valleyCurve = 0.66 + Math.sin(nx * Math.PI * 2.2) * 0.04;
+      if (ny > 0.61 && ny < 0.78 && nx > 0.36 && nx < 0.86) {
+        const dValley = Math.hypot((nx - 0.61) * 2.1, (ny - valleyCurve) * 7.5);
+        if (dValley < 1.0) {
+          const glow = Math.pow(1 - dValley, 1.4);
+          const spark = Math.sin(c * 1.9 + r * 2.7);
+          rgb = lerpRgb(rgb, spark > 0.2 ? [254, 232, 150] : [132, 146, 164], glow * 0.85);
+        }
+      }
+
+      // Đồi tuyết nhiều lớp
+      const hillBackY = 0.68 + Math.sin(nx * 4.4 + 0.4) * 0.045 - nx * 0.05;
+      if (ny > hillBackY) {
+        rgb = lerpRgb([155, 192, 218], [228, 241, 250], Math.min(1, (ny - hillBackY) / 0.14));
+      }
+      const hillFrontY = 0.74 + Math.sin(nx * 3.1 - 0.7) * 0.065 + (nx > 0.5 ? (nx - 0.5) * 0.12 : 0);
+      if (ny > hillFrontY) {
+        const shade = Math.max(0, Math.min(1, (ny - hillFrontY) / 0.22));
+        rgb = lerpRgb([248, 252, 255], [190, 214, 233], shade * 0.75);
+      }
+
+      // Hai ngôi nhà nhỏ có đèn vàng
+      const drawHouse = (x0, y0, w, h, wall, roof, winCols) => {
+        if (nx >= x0 && nx <= x0 + w && ny >= y0 && ny <= y0 + h) {
+          rgb = wall;
+          for (const wx of winCols) {
+            if (nx >= x0 + wx[0] && nx <= x0 + wx[0] + wx[2] && ny >= y0 + wx[1] && ny <= y0 + wx[1] + wx[3]) {
+              rgb = [254, 224, 102];
+            }
+          }
+        }
+        const midX = x0 + w * 0.5;
+        const roofTop = y0 - h * 0.58;
+        if (ny >= roofTop && ny <= y0 + 0.008) {
+          const span = ((ny - roofTop) / (y0 - roofTop)) * (w * 0.62);
+          if (Math.abs(nx - midX) <= span) {
+            rgb = ny < roofTop + (y0 - roofTop) * 0.55 ? [238, 247, 253] : roof;
+          }
+        }
       };
-    });
+      drawHouse(0.45, 0.72, 0.14, 0.065, [48, 63, 108], [116, 158, 202], [[0.18, 0.28, 0.22, 0.34], [0.62, 0.34, 0.18, 0.3]]);
+      drawHouse(0.71, 0.75, 0.11, 0.052, [164, 112, 82], [228, 240, 248], [[0.24, 0.26, 0.3, 0.36]]);
 
-    function launchGiftBurst() {
-      if (phase !== "idle") return;
-      phase = "opening"; phaseTime = 0; startChimeMusic();
-      const giftCX = BASE_W * 0.5, giftCY = BASE_H * 0.55;
-      const palette = ["#ffffff","#fef08a","#fde047","#bae6fd","#fda4af"];
-      burstSparks = Array.from({ length: 460 }, (_, i) => {
-        const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * 2.3;
-        const speed = 110 + Math.random() * 340;
-        return {
-          x: giftCX + (Math.random() - 0.5) * 34,
-          y: giftCY - 22,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 90,
-          color: palette[i % palette.length],
-          size: 0.4 + Math.random() * 0.8,
-          life: 1.0
-        };
-      });
-      assembleDust = Array.from({ length: 1600 }, (_, i) => {
-        const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * 2.5;
-        const speed = 90 + Math.random() * 310;
-        return {
-          x: giftCX + (Math.random() - 0.5) * 44,
-          y: giftCY - 16 + (Math.random() - 0.5) * 24,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 110,
-          tx: 20 + Math.random() * (BASE_W - 40),
-          ty: i < 980 ? 35 + Math.random() * (BASE_H * 0.72) : BASE_H * 0.68 + Math.random() * (BASE_H * 0.28),
-          size: 0.4 + Math.random() * 0.75,
-          color: palette[i % palette.length],
-          phase: Math.random() * Math.PI * 2,
-          delay: (i / 1600) * 0.72
-        };
-      });
+      // Cây thông phủ tuyết 2 bên
+      const pines = [
+        { cx: 0.14, baseY: 0.78, w: 0.14, h: 0.24, tiers: 7 },
+        { cx: 0.28, baseY: 0.84, w: 0.21, h: 0.37, tiers: 9 },
+        { cx: 0.78, baseY: 0.75, w: 0.12, h: 0.22, tiers: 7 },
+        { cx: 0.90, baseY: 0.81, w: 0.21, h: 0.39, tiers: 9 }
+      ];
+      for (const p of pines) {
+        const topY = p.baseY - p.h;
+        if (ny >= topY && ny <= p.baseY) {
+          const t = (ny - topY) / p.h;
+          const tierPos = (t * p.tiers) % 1;
+          const tierIdx = Math.floor(t * p.tiers);
+          const halfW = (0.08 + ((tierIdx + tierPos * 0.85) / p.tiers) * p.w) * 0.5;
+          if (Math.abs(nx - p.cx) <= halfW) {
+            const edge = Math.abs(nx - p.cx) / Math.max(0.001, halfW);
+            rgb = tierPos < 0.42 && edge < 0.92 ? [242, 249, 254] : [20, 44, 62];
+          }
+        }
+      }
+
+      // Mặt trăng vàng có vân sáng
+      const mx = 0.18, my = 0.21;
+      const distMoon = Math.hypot((nx - mx) * (COLS / ROWS), ny - my);
+      if (distMoon < 0.085) {
+        const crater = 0.88 + 0.12 * Math.sin(c * 0.65) * Math.cos(r * 0.55);
+        const moonRgb = [Math.min(255, 236 * crater), Math.min(255, 208 * crater), Math.min(255, 146 * crater)];
+        rgb = distMoon < 0.056 ? moonRgb : lerpRgb(rgb, moonRgb, 1 - (distMoon - 0.056) / 0.029);
+      }
+
+      return rgb;
     }
 
+    function rebuildScenePixelsFromImage(img) {
+      scenePixels.length = 0;
+      let useImgData = null;
+
+      if (img) {
+        try {
+          const off = document.createElement("canvas");
+          off.width = COLS;
+          off.height = ROWS;
+          const octx = off.getContext("2d");
+          const scale = Math.max(COLS / img.width, ROWS / img.height);
+          const dw = img.width * scale;
+          const dh = img.height * scale;
+          octx.drawImage(img, (COLS - dw) * 0.5, (ROWS - dh) * 0.5, dw, dh);
+          useImgData = octx.getImageData(0, 0, COLS, ROWS).data;
+        } catch (_) {
+          useImgData = null;
+        }
+      }
+
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          let rgb;
+          if (useImgData) {
+            const idx = (r * COLS + c) * 4;
+            rgb = [useImgData[idx], useImgData[idx + 1], useImgData[idx + 2]];
+          } else {
+            rgb = sampleFallbackPixel(c, r);
+          }
+          const lum = (rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114) / 255;
+          const isStar = lum > 0.84 && Math.random() < 0.22;
+          scenePixels.push({
+            c, r, rgb, lum, isStar,
+            phase: Math.random() * Math.PI * 2,
+            freq: 2.2 + Math.random() * 6.8
+          });
+        }
+      }
+    }
+
+    rebuildScenePixelsFromImage(null);
+
+    const bgImg = new Image();
+    bgImg.crossOrigin = "anonymous";
+    bgImg.onload = () => {
+      rebuildScenePixelsFromImage(bgImg);
+      hintEl.textContent = "Đã nạp hạt pixel từ bg-xmas.png • Nhấn vào hộp quà để mở";
+    };
+    bgImg.onerror = () => {
+      hintEl.textContent = "Đang dùng bảng màu đêm tuyết pixel • Nhấn vào hộp quà để mở";
+    };
+    bgImg.src = "./bg-xmas.png?v=pixel2026";
+
+    // =========================================================================
+    // 2. TRẠNG THÁI MỞ QUÀ & HẠT BỤI BAY HỘI TỤ XẾP HÌNH
+    // =========================================================================
+    let phase = "idle"; // "idle" -> "burst" -> "scene"
+    let phaseTime = 0;
+    let burstParticles = [];
+
+    function triggerBurst() {
+      if (phase !== "idle") return;
+      phase = "burst";
+      phaseTime = 0;
+      startChimeMusic();
+
+      const cx = COLS * 0.5;
+      const cy = ROWS * 0.55;
+      // Lấy mẫu 1 phần hạt dày đặc để nổ tung rồi bay về đúng tọa độ xếp hình
+      const step = 2;
+      burstParticles = [];
+      for (let i = 0; i < scenePixels.length; i += step) {
+        const p = scenePixels[i];
+        const ang = -Math.PI * 0.5 + (Math.random() - 0.5) * 2.7;
+        const spd = 25 + Math.random() * 95;
+        burstParticles.push({
+          x: cx + (Math.random() - 0.5) * 14,
+          y: cy + (Math.random() - 0.5) * 12,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 26,
+          tx: p.c,
+          ty: p.r,
+          rgb: p.rgb,
+          phase: p.phase,
+          delay: (i / scenePixels.length) * 0.55
+        });
+      }
+    }
+
+    // Nhạc chuông Giáng sinh
     let audioCtx = null, musicPlaying = false, noteTimer = 0, noteIdx = 0;
     const MELODY = [
       [659.25,0.28],[659.25,0.28],[659.25,0.52],[659.25,0.28],[659.25,0.28],[659.25,0.52],
@@ -131,7 +260,6 @@
       [698.46,0.28],[698.46,0.28],[698.46,0.38],[698.46,0.24],[698.46,0.28],[659.25,0.28],
       [659.25,0.28],[659.25,0.24],[783.99,0.28],[783.99,0.28],[698.46,0.28],[587.33,0.28],[523.25,0.85]
     ];
-
     function playBellNote(freq, dur) {
       if (!audioCtx || !musicPlaying) return;
       const now = audioCtx.currentTime, osc = audioCtx.createOscillator(), over = audioCtx.createOscillator(), gain = audioCtx.createGain(), overGain = audioCtx.createGain();
@@ -141,162 +269,184 @@
       osc.connect(gain); over.connect(overGain); overGain.connect(gain); gain.connect(audioCtx.destination);
       osc.start(now); over.start(now); osc.stop(now + dur + 0.4); over.stop(now + dur + 0.4);
     }
-
     function startChimeMusic() {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === "suspended") audioCtx.resume();
       musicPlaying = true; noteIdx = 0; noteTimer = MELODY[0][1]; playBellNote(MELODY[0][0], MELODY[0][1]);
-      if (!bgError) hintEl.textContent = "♪ Chúc bé Linh noel vui vẻ • Chạm hoặc Space để bật/tắt nhạc";
+      hintEl.textContent = "♪ Chúc bé Linh noel vui vẻ • Chạm hoặc Space để bật/tắt nhạc";
     }
-
     function toggleMusic() {
       if (!audioCtx) return startChimeMusic();
       if (audioCtx.state === "suspended") audioCtx.resume();
       musicPlaying = !musicPlaying;
-      if (!bgError) {
-        hintEl.textContent = musicPlaying
-          ? "♪ Chúc bé Linh noel vui vẻ • Chạm hoặc Space để bật/tắt nhạc"
-          : "Đã tắt nhạc • Chạm hoặc Space để bật lại nhạc";
-      }
+      hintEl.textContent = musicPlaying ? "♪ Chúc bé Linh noel vui vẻ • Chạm hoặc Space để bật/tắt nhạc" : "Đã tắt nhạc • Chạm hoặc Space để bật lại nhạc";
     }
-
-    function onInteract() { if (phase === "idle") launchGiftBurst(); else toggleMusic(); }
+    function onInteract() { if (phase === "idle") triggerBurst(); else toggleMusic(); }
     let lastPointer = 0;
     canvas.addEventListener("pointerdown", (e) => { e.preventDefault(); lastPointer = performance.now(); onInteract(); });
     canvas.addEventListener("click", () => { if (performance.now() - lastPointer < 350) return; onInteract(); });
     window.addEventListener("keydown", (e) => { if (e.code === "Space" || e.code === "Enter") { e.preventDefault(); onInteract(); } });
 
-    function drawBackgroundCover(alpha = 1) {
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      if (bgLoaded) {
-        const scale = Math.max(BASE_W / bgImg.width, BASE_H / bgImg.height);
-        const dw = bgImg.width * scale;
-        const dh = bgImg.height * scale;
-        const dx = (BASE_W - dw) * 0.5;
-        const dy = (BASE_H - dh) * 0.5;
-        ctx.drawImage(bgImg, dx, dy, dw, dh);
-      } else {
-        const sky = ctx.createLinearGradient(0, 0, 0, BASE_H * 0.78);
-        sky.addColorStop(0.0, "#14385c"); sky.addColorStop(0.5, "#23537d"); sky.addColorStop(1.0, "#8eb8d4");
-        ctx.fillStyle = sky; ctx.fillRect(0, 0, BASE_W, BASE_H);
+    // =========================================================================
+    // 3. VẼ TOÀN BỘ BẰNG HẠT PIXEL LẤP LÁNH
+    // =========================================================================
+    function drawPixelDot(c, r, rgb, alpha, sizeScale = 1) {
+      const s = CELL * sizeScale;
+      const offset = (CELL - s) * 0.5;
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+      ctx.fillRect(c * CELL + offset, r * CELL + offset, s, s);
+    }
+
+    function drawPixelGiftIntro(t) {
+      // Nền bụi mờ nhẹ phía sau
+      for (let i = 0; i < scenePixels.length; i += 3) {
+        const p = scenePixels[i];
+        const tw = 0.25 + 0.25 * Math.sin(t * p.freq + p.phase);
+        drawPixelDot(p.c, p.r, p.rgb, tw, 0.72);
       }
-      ctx.restore();
-    }
 
-    function drawSantaAndReindeer(t, alpha = 1) {
-      ctx.save(); ctx.globalAlpha = alpha;
-      const cycle = ((t * 62) % (BASE_W + 360)) - 250;
-      const baseY = 305 + Math.sin(t * 2.1) * 14;
-      ctx.strokeStyle = "#fef08a"; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.moveTo(cycle + 92, baseY + 14); ctx.lineTo(cycle + 216, baseY + 4); ctx.stroke();
+      const cx = Math.round(COLS * 0.5);
+      const hop = Math.round(Math.abs(Math.sin(t * 5.2)) * 7);
+      const cy = Math.round(ROWS * 0.52) - hop;
 
-      for (let i = 0; i < 3; i++) {
-        const rx = cycle + 142 + i * 42, ry = baseY + 8 - i * 4 + Math.sin(t * 7 + i * 1.4) * 5, legSwing = Math.sin(t * 10 + i) * 5.5;
-        ctx.fillStyle = "#c27849"; ctx.beginPath(); ctx.ellipse(rx, ry, 14, 8, -0.1, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(rx + 13, ry - 6.5, 6.5, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = "#9a562d"; ctx.lineWidth = 2.4;
-        ctx.beginPath(); ctx.moveTo(rx - 7, ry + 6); ctx.lineTo(rx - 9 - legSwing, ry + 17); ctx.moveTo(rx + 7, ry + 6); ctx.lineTo(rx + 10 + legSwing, ry + 17); ctx.stroke();
-        ctx.strokeStyle = "#fef3c7"; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.moveTo(rx + 13, ry - 12); ctx.lineTo(rx + 9, ry - 22); ctx.moveTo(rx + 15, ry - 12); ctx.lineTo(rx + 21, ry - 21); ctx.stroke();
-        if (i === 2) { ctx.fillStyle = "#ff4d6d"; ctx.beginPath(); ctx.arc(rx + 19.5, ry - 6.5, 3, 0, Math.PI * 2); ctx.fill(); }
-      }
-      ctx.strokeStyle = "#fde047"; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(cycle + 8, baseY + 33); ctx.lineTo(cycle + 96, baseY + 33); ctx.quadraticCurveTo(cycle + 111, baseY + 33, cycle + 113, baseY + 20); ctx.stroke();
-      ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.roundRect(cycle + 16, baseY + 6, 76, 23, [4, 4, 14, 14]); ctx.fill();
-      ctx.fillStyle = "#facc15"; ctx.beginPath(); ctx.arc(cycle + 25, baseY + 4, 13, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(cycle + 60, baseY + 2, 12, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#fde6c4"; ctx.beginPath(); ctx.arc(cycle + 64, baseY - 6, 6.5, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(cycle + 67, baseY - 3, 6, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#dc2626"; ctx.beginPath(); ctx.moveTo(cycle + 56, baseY - 11); ctx.lineTo(cycle + 69, baseY - 12); ctx.lineTo(cycle + 52, baseY - 23); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(cycle + 51, baseY - 23, 3.5, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    }
-
-    function drawGreetingText(t, alpha = 1) {
-      ctx.save(); ctx.globalAlpha = alpha; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      const pulse = 0.9 + 0.1 * Math.sin(t * 3.1);
-      ctx.font = '700 35px "Pacifico", "Fredoka", cursive';
-      ctx.shadowColor = "rgba(254,240,138,0.95)"; ctx.shadowBlur = 18 * pulse; ctx.fillStyle = "#fef9c3";
-      ctx.fillText("Chúc bé Linh noel vui vẻ", BASE_W * 0.5, 86);
-      ctx.shadowBlur = 0; ctx.lineWidth = 1; ctx.strokeStyle = "rgba(255,255,255,0.9)";
-      ctx.strokeText("Chúc bé Linh noel vui vẻ", BASE_W * 0.5, 86);
-      ctx.restore();
-    }
-
-    function drawGiftIntro(t) {
-      drawBackgroundCover(0.82);
-      const cx = BASE_W * 0.5, hop = Math.abs(Math.sin(t * 5.2)) * 20, tilt = Math.sin(t * 5.2) * 0.05, cy = BASE_H * 0.54 - hop;
-      ctx.save(); ctx.translate(cx, cy); ctx.rotate(tilt);
-      const boxGrad = ctx.createLinearGradient(-74, -30, 74, 86);
-      boxGrad.addColorStop(0, "#fb7185"); boxGrad.addColorStop(0.5, "#ef4444"); boxGrad.addColorStop(1, "#be123c");
-      ctx.fillStyle = boxGrad; ctx.beginPath(); ctx.roundRect(-74, -30, 148, 116, 16); ctx.fill();
-      ctx.fillStyle = "#fde047"; ctx.fillRect(-14, -30, 28, 116); ctx.fillRect(-74, 16, 148, 22);
-
-      ctx.save(); ctx.translate(0, -34 - lidOpenProgress * 46); ctx.rotate(-lidOpenProgress * 0.45);
-      ctx.fillStyle = "#f43f5e"; ctx.beginPath(); ctx.roundRect(-84, -26, 168, 36, 12); ctx.fill();
-      ctx.fillStyle = "#fde047"; ctx.fillRect(-14, -26, 28, 36);
-      ctx.strokeStyle = "#fef08a"; ctx.lineWidth = 8;
-      ctx.beginPath(); ctx.ellipse(-24, -34, 22, 12, -0.35, 0, Math.PI * 2); ctx.ellipse(24, -34, 22, 12, 0.35, 0, Math.PI * 2); ctx.stroke();
-      ctx.fillStyle = "#fef9c3"; ctx.beginPath(); ctx.arc(0, -30, 10, 0, Math.PI * 2); ctx.fill();
-      ctx.restore(); ctx.restore();
-
-      ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      const textBob = Math.sin(t * 4.2) * 5;
-      ctx.font = '600 32px "Pacifico", "Quicksand", cursive';
-      ctx.shadowColor = "rgba(255,255,255,0.72)"; ctx.shadowBlur = 14; ctx.fillStyle = "#fffbeb";
-      ctx.fillText("nhấn vào đi bé Linh", cx, BASE_H * 0.69 + textBob);
-      ctx.restore();
-    }
-
-    function drawMicroGlitter(dt, t, alpha = 1) {
-      ctx.save();
-      const waveX = Math.sin(t * 0.7) * 18;
-      for (const g of microGlitter) {
-        g.y += g.vy * dt; g.x += (g.vx + Math.sin(t * 1.1 + g.driftPhase) * 6) * dt;
-        if (g.y > BASE_H + 4) { g.y = -4; g.x = Math.random() * BASE_W; }
-        if (g.x < -4) g.x = BASE_W + 4; if (g.x > BASE_W + 4) g.x = -4;
-        const shimmer = Math.sin(t * g.freq + g.phase + (g.x + waveX) * 0.012);
-        const sparkle = shimmer > 0.35 ? (shimmer - 0.35) / 0.65 : 0.14;
-        const a = alpha * Math.min(1, sparkle * (0.45 + g.band * 0.65));
-        if (a <= 0.03) continue;
-        ctx.globalAlpha = a; ctx.fillStyle = `rgb(${g.rgb[0]},${g.rgb[1]},${g.rgb[2]})`; ctx.fillRect(g.x, g.y, g.size, g.size);
-      }
-      ctx.restore();
-    }
-
-    let prev = performance.now(); const start = prev;
-    function loop(now) {
-      const dt = Math.min(0.05, (now - prev) / 1000); prev = now; const t = (now - start) / 1000;
-      if (musicPlaying) { noteTimer -= dt; if (noteTimer <= 0) { noteIdx = (noteIdx + 1) % MELODY.length; noteTimer = MELODY[noteIdx][1]; playBellNote(MELODY[noteIdx][0], MELODY[noteIdx][1]); } }
-      ctx.clearRect(0, 0, BASE_W, BASE_H);
-
-      if (phase === "idle") { drawGiftIntro(t); drawMicroGlitter(dt, t, 0.85); }
-      else if (phase === "opening") {
-        phaseTime += dt; lidOpenProgress = Math.min(1, phaseTime / 0.35); drawGiftIntro(t);
-        for (const s of burstSparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 240 * dt; s.life -= dt * 1.05; if (s.life > 0) { ctx.save(); ctx.globalAlpha = s.life; ctx.fillStyle = s.color; ctx.fillRect(s.x, s.y, s.size, s.size); ctx.restore(); } }
-        drawMicroGlitter(dt, t, 0.9);
-        if (phaseTime >= 0.32) { phase = "assembling"; phaseTime = 0; }
-      } else if (phase === "assembling") {
-        phaseTime += dt; const progress = Math.min(1, phaseTime / 1.9), ease = 1 - Math.pow(1 - progress, 3);
-        drawBackgroundCover(0.25 + ease * 0.75);
-        for (const d of assembleDust) {
-          const localP = Math.max(0, Math.min(1, (phaseTime - d.delay * 0.45) / 1.25)), smooth = 1 - Math.pow(1 - localP, 3);
-          d.x += (d.tx - d.x) * Math.min(1, dt * (3.4 + smooth * 8)); d.y += (d.ty - d.y) * Math.min(1, dt * (3.4 + smooth * 8));
-          const tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 11 + d.phase));
-          ctx.save(); ctx.globalAlpha = tw; ctx.fillStyle = d.color; ctx.fillRect(d.x, d.y, d.size, d.size); ctx.restore();
+      // Hộp quà đỏ + nơ vàng dựng bằng hạt pixel
+      for (let r = -12; r <= 14; r++) {
+        for (let c = -16; c <= 16; c++) {
+          const isRibbon = Math.abs(c) <= 2 || (r >= 0 && r <= 2);
+          const isLid = r >= -16 && r <= -12 && Math.abs(c) <= 18;
+          const rgb = isRibbon ? [253, 224, 71] : (isLid ? [244, 63, 94] : [225, 29, 72]);
+          const sparkle = 0.85 + 0.15 * Math.sin(t * 7 + c * 0.4 + r * 0.4);
+          drawPixelDot(cx + c, cy + r, rgb, sparkle, 0.96);
         }
-        if (progress > 0.45) { const subAlpha = (progress - 0.45) / 0.55; drawSantaAndReindeer(t, subAlpha); drawGreetingText(t, subAlpha); }
-        drawMicroGlitter(dt, t, 0.95);
-        if (progress >= 1) { phase = "scene"; sceneReveal = 1; }
-      } else {
-        drawBackgroundCover(sceneReveal);
-        drawSantaAndReindeer(t, sceneReveal);
-        drawGreetingText(t, sceneReveal);
-        drawMicroGlitter(dt, t, 1);
       }
+
+      // Chữ mềm mại "nhấn vào đi bé Linh"
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = '600 26px "Pacifico", "Quicksand", cursive';
+      ctx.fillStyle = "#fffbeb";
+      ctx.shadowColor = "rgba(254, 240, 138, 0.85)";
+      ctx.shadowBlur = 12;
+      ctx.fillText("nhấn vào đi bé Linh", canvas.width * 0.5, (cy + 27) * CELL);
+      ctx.restore();
+    }
+
+    function drawPixelSantaAndReindeer(t) {
+      const cycle = ((t * 22) % (COLS + 56)) - 34;
+      const baseR = Math.round(ROWS * 0.30 + Math.sin(t * 2.1) * 3);
+
+      // Xe trượt tuyết + ông già Noel (pixel)
+      for (let r = 0; r <= 6; r++) {
+        for (let c = 0; c <= 15; c++) {
+          if (r === 6 && c <= 16) drawPixelDot(cycle + c, baseR + r, [253, 224, 71], 0.95, 0.9);
+          else if (r >= 2 && r <= 5 && c >= 2 && c <= 13) drawPixelDot(cycle + c, baseR + r, [239, 68, 68], 0.98, 0.95);
+        }
+      }
+      drawPixelDot(cycle + 1, baseR + 1, [250, 204, 21], 1, 1.15); // túi quà
+      drawPixelDot(cycle + 9, baseR + 1, [254, 226, 196], 1, 1.05); // mặt
+      drawPixelDot(cycle + 8, baseR, [220, 38, 38], 1, 1.05); // mũ
+
+      // 3 chú tuần lộc (pixel)
+      for (let i = 0; i < 3; i++) {
+        const rx = Math.round(cycle + 22 + i * 10);
+        const ry = Math.round(baseR + 3 - i * 1.2 + Math.sin(t * 7 + i) * 1.4);
+        const leg = Math.round(Math.sin(t * 10 + i) * 1.6);
+        for (let dc = -2; dc <= 2; dc++) drawPixelDot(rx + dc, ry, [194, 120, 73], 0.98, 0.95);
+        drawPixelDot(rx + 3, ry - 1, [194, 120, 73], 0.98, 0.95);
+        drawPixelDot(rx + 3, ry - 3, [254, 243, 199], 0.9, 0.72); // sừng
+        drawPixelDot(rx - 1, ry + 1 + leg, [154, 86, 45], 0.95, 0.85);
+        drawPixelDot(rx + 2, ry + 1 - leg, [154, 86, 45], 0.95, 0.85);
+        if (i === 2) drawPixelDot(rx + 4, ry - 1, [255, 77, 109], 1, 1.05); // mũi đỏ
+        drawPixelDot(cycle + 16 + i * 9.5, baseR + 4, [254, 240, 138], 0.75, 0.55); // dây cương
+      }
+    }
+
+    function drawGreetingText(t) {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const pulse = 0.92 + 0.08 * Math.sin(t * 3.1);
+      ctx.font = '700 34px "Pacifico", "Fredoka", cursive';
+      ctx.fillStyle = "#fef9c3";
+      ctx.shadowColor = "rgba(254, 240, 138, 0.95)";
+      ctx.shadowBlur = 18 * pulse;
+      ctx.fillText("Chúc bé Linh noel vui vẻ", canvas.width * 0.5, 68);
+      ctx.restore();
+    }
+
+    let prev = performance.now();
+    const start = prev;
+
+    function loop(now) {
+      const dt = Math.min(0.05, (now - prev) / 1000);
+      prev = now;
+      const t = (now - start) / 1000;
+
+      if (musicPlaying) {
+        noteTimer -= dt;
+        if (noteTimer <= 0) {
+          noteIdx = (noteIdx + 1) % MELODY.length;
+          noteTimer = MELODY[noteIdx][1];
+          playBellNote(MELODY[noteIdx][0], MELODY[noteIdx][1]);
+        }
+      }
+
+      ctx.fillStyle = "#071320";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      if (phase === "idle") {
+        drawPixelGiftIntro(t);
+      } else if (phase === "burst") {
+        phaseTime += dt;
+        const pull = Math.min(14, 1.8 + phaseTime * 6.5);
+        let settled = true;
+
+        for (const p of burstParticles) {
+          if (phaseTime < p.delay) {
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vy += 45 * dt;
+            settled = false;
+          } else {
+            const dx = p.tx - p.x;
+            const dy = p.ty - p.y;
+            if (Math.hypot(dx, dy) > 0.35) {
+              settled = false;
+              p.vx = p.vx * 0.84 + dx * pull * dt;
+              p.vy = p.vy * 0.84 + dy * pull * dt;
+              p.x += p.vx * dt;
+              p.y += p.vy * dt;
+            } else {
+              p.x = p.tx;
+              p.y = p.ty;
+            }
+          }
+          const tw = 0.55 + 0.45 * Math.sin(t * 10 + p.phase);
+          drawPixelDot(p.x, p.y, p.rgb, tw, 0.92);
+        }
+
+        if (settled || phaseTime > 2.6) phase = "scene";
+      } else {
+        // Toàn bộ bức tranh được tạo từ hạt pixel lấp lánh ngẫu nhiên
+        for (let i = 0; i < scenePixels.length; i++) {
+          const p = scenePixels[i];
+          const wave = Math.sin(t * p.freq + p.phase + p.c * 0.08);
+          const sparkle = p.isStar ? (0.45 + 0.55 * Math.max(0, wave)) : (0.72 + 0.28 * wave);
+          const sizeScale = p.isStar ? (0.65 + 0.55 * Math.max(0, wave)) : 0.88;
+          drawPixelDot(p.c, p.r, p.rgb, sparkle, sizeScale);
+        }
+        drawPixelSantaAndReindeer(t);
+        drawGreetingText(t);
+      }
+
+      ctx.globalAlpha = 1;
       requestAnimationFrame(loop);
     }
+
     requestAnimationFrame(loop);
   </script>
 </body>
